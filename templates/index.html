@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KB Chatbot</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <button class="new-chat-btn" onclick="startNewChat()">+ New Chat</button>
+    <div class="history-label">Chat History</div>
+    <div class="history-list" id="historyList"></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <span>Knowledge Base Assistant</span>
+      <span class="status-pill" id="statusPill">Local Ollama</span>
+    </header>
+
+    <div class="messages" id="messages">
+      <div class="empty-state" id="emptyState">
+        <h2>Ask anything from the Knowledge Base</h2>
+        <p>Start a new conversation or pick one from your history.</p>
+      </div>
+    </div>
+
+    <div class="input-wrap">
+      <form class="input-box" onsubmit="sendMessage(event)">
+        <input id="queryInput" type="text" placeholder="Type your question..." autocomplete="off" />
+        <button class="send-btn" id="sendBtn" type="submit">Send</button>
+      </form>
+    </div>
+  </main>
+
+  <script>
+    const USER_ID = "default_user";
+    let currentSessionId = null;
+
+    function createSessionId() {
+      return (crypto.randomUUID ? crypto.randomUUID() : "sess_" + Date.now());
+    }
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        document.getElementById("statusPill").textContent =
+          `${data.ollama_model} · ${data.indexed_chunks} chunks`;
+      } catch (e) {}
+    }
+
+    async function loadSessions() {
+      const res = await fetch(`/sessions/${USER_ID}`);
+      const data = await res.json();
+      const list = document.getElementById("historyList");
+      list.innerHTML = "";
+
+      for (const s of data.sessions) {
+        const item = document.createElement("div");
+        item.className = "history-item" + (s.session_id === currentSessionId ? " active" : "");
+
+        const title = document.createElement("span");
+        title.className = "history-title";
+        title.textContent = s.title;
+        title.onclick = () => openSession(s.session_id);
+
+        const del = document.createElement("button");
+        del.className = "del-btn";
+        del.textContent = "✕";
+        del.title = "Delete chat";
+        del.onclick = async (e) => {
+          e.stopPropagation();
+          await fetch(`/sessions/${USER_ID}/${s.session_id}`, { method: "DELETE" });
+          if (currentSessionId === s.session_id) startNewChat();
+          else loadSessions();
+        };
+
+        item.appendChild(title);
+        item.appendChild(del);
+        list.appendChild(item);
+      }
+    }
+
+    function startNewChat() {
+      currentSessionId = createSessionId();
+      const box = document.getElementById("messages");
+      box.innerHTML = `
+        <div class="empty-state" id="emptyState">
+          <h2>Ask anything from the Knowledge Base</h2>
+          <p>Start a new conversation or pick one from your history.</p>
+        </div>`;
+      loadSessions();
+      document.getElementById("queryInput").focus();
+    }
+
+    async function openSession(sessionId) {
+      currentSessionId = sessionId;
+      const res = await fetch(`/sessions/${USER_ID}/${sessionId}`);
+      const data = await res.json();
+      const box = document.getElementById("messages");
+      box.innerHTML = "";
+
+      for (const m of data.messages) {
+        appendMessage("user", m.query);
+        appendMessage("bot", m.answer, m.sources);
+      }
+      loadSessions();
+    }
+
+    function escapeHtml(t) {
+      return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function inline(t) {
+      return escapeHtml(t)
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>");
+    }
+
+    // Small safe Markdown renderer: **bold**, "- " bullets, "1." steps, nesting.
+    function renderMarkdown(text) {
+      const out = [];
+      const stack = []; // open lists: {type, level}
+      const pop = () => out.push(`</li></${stack.pop().type}>`);
+      for (const raw of text.split("\n")) {
+        if (!raw.trim()) continue; // blank lines never break a list
+        const m = raw.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+        if (m) {
+          const level = Math.min(Math.floor(m[1].replace(/\t/g, "  ").length / 2), 3);
+          const type = /\d/.test(m[2]) ? "ol" : "ul";
+          while (stack.length && stack[stack.length - 1].level > level) pop();
+          const top = stack[stack.length - 1];
+          if (top && top.level === level && top.type === type) {
+            out.push("</li><li>");
+          } else {
+            if (top && top.level === level) pop(); // same level, different list type
+            const start = type === "ol" ? ` start="${parseInt(m[2], 10)}"` : "";
+            out.push(`<${type}${start}><li>`);
+            stack.push({ type, level });
+          }
+          out.push(inline(m[3]));
+        } else {
+          while (stack.length) pop();
+          const h = raw.match(/^#{1,6}\s+(.*)$/);
+          const body = h ? "**" + h[1].replace(/\*\*/g, "") + "**" : raw.trim();
+          out.push(`<p class="md-title">${inline(body)}</p>`);
+        }
+      }
+      while (stack.length) pop();
+      return out.join("");
+    }
+
+    function timeLabel(data) {
+      if (!data.time_in) return "";
+      return `Out: ${data.time_out}`;
+    }
+
+    function nowTime() {
+      return new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+    }
+
+    function appendMessage(role, text, sources = [], meta = "", trace = []) {      const empty = document.getElementById("emptyState");
+      if (empty) empty.remove();
+
+      const box = document.getElementById("messages");
+      const wrap = document.createElement("div");
+      wrap.className = `msg ${role}`;
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      if (role === "bot") {
+        bubble.classList.add("md");
+        bubble.innerHTML = renderMarkdown(text);
+      } else {
+        bubble.textContent = text;
+      }
+      wrap.appendChild(bubble);
+
+      if (meta) {
+        const t = document.createElement("div");
+        t.className = "msg-time";
+        t.textContent = meta;
+        wrap.appendChild(t);
+      }
+
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+      return wrap;
+    }
+
+    async function sendMessage(e) {
+      e.preventDefault();
+      const input = document.getElementById("queryInput");
+      const btn = document.getElementById("sendBtn");
+      const query = input.value.trim();
+      if (!query) return;
+
+      if (!currentSessionId) currentSessionId = createSessionId();
+
+      appendMessage("user", query, [], "Sent: " + nowTime());
+      input.value = "";
+      btn.disabled = true;
+
+      const thinking = appendMessage("bot", "Thinking...");
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: query,
+            session_id: currentSessionId,
+            user_id: USER_ID,
+          }),
+        });
+        const data = await res.json();
+        thinking.remove();
+        if (!res.ok) {
+          appendMessage("bot", "⚠️ " + (data.detail || "Request failed"), [], "Error: " + nowTime());
+        } else {
+          if (data.session_id) currentSessionId = data.session_id;
+          appendMessage("bot", data.answer, data.sources || [], "Received: " + nowTime());
+          loadSessions();
+        }
+      } catch (err) {
+        thinking.remove();
+        appendMessage("bot", "⚠️ Network error: " + (err.message || err), [], "Error: " + nowTime());
+      } finally {
+        btn.disabled = false;
+        input.focus();
+      }
+    }
+
+    startNewChat();
+    loadHealth();
+  </script>
+
+
+</body>
+</html>

@@ -1,0 +1,117 @@
+1. Pipeline Flow:
+   user question -> spell correction -> decompose → hyde → ip_guardrails → intent_detection → redis_rewrite → 
+   cache_check → embed → vector_db → merge → reranker → compress →
+    prompt_builder → llm → judge_llm → op_guardrails → citations → 
+    cache_save → save_log
+ --------------------------------------------------------------
+
+2. Slow response Output:
+   OLLAMA_NUM_CTX=4096
+   OLLAMA_NUM_PREDICT=900
+   TOP_K=4
+   MAX_CONTEXT_CHARS=3500
+   TOPIC_EXPAND=true
+   TOPIC_EXPAND_MAX=1
+   RERANK_ENABLED=false
+   JUDGE_ENABLED=false
+-----------------------------------------------------------------------
+4. Pipeline and Models used:
+
+   i.)   user question           -  No Models
+   ii)   spell correction        -  Rule-based
+   iii)   decompose              -  Rule-based
+   iv)   Hyde                    -  Ollama LLM
+   v)    ip_guardrails           -  Rule-based
+   vi)   intent detection        -  Rule-based
+   vii)  redis                   -  store + Ollama LLM
+   viii) cache check             -  Math/ Rule-based
+   ix)   embed                   -  Local Embedding Model
+   x)    vector_db               -  Vector + Keyword
+   xi)   merge(hybrid search)    -  Algorithm / Rule
+   xii)  reranker                -  Local Cross-Encoder
+   xiii) compress                -  Rule-based
+   xiii) prompt builder          -  Template
+   xiv)  llm                     -  Ollama LLM
+   xv)   judge_llm               -  Ollama LLM
+   xvi)  op_guardrails           -  Rule-based
+   xvii) answer                  -  Output
+   xviii) citations(source)      -  Rule-based
+   xix)  cache_save              -  Store
+-------------------------------------------------------------------------
+
+5. Pipeline Work Flow:
+i.) =>
+======================================================================
+[8a8953] INPUT  : sme ,lcc vs icv ?
+----------------------------------------------------------------------
+[8a8953] +    1ms | spell_correction   | ok (no typos)
+[8a8953] +    1ms | decompose          | 1 part(s)
+[8a8953] +    1ms | hyde               | off
+[8a8953] +    1ms | ip_guardrails      | ok flags=[]
+[8a8953] +    1ms | intent_detection   | rag_query
+[8a8953] +    1ms | redis              | backend=memory rewritten=False
+[8a8953] +   47ms | cache_check        | MISS
+[8a8953] +   47ms | embed              | dim=384
+[8a8953] +   89ms | vector_db          | 1 search(es) k=6
+[8a8953] +   92ms | merge              | 6 unique candidates
+[8a8953] +  421ms | reranker           | 6 -> 6 best=0.9989
+[8a8953] +  422ms | compress           | use=['1.8 Obligations explained: SME, LCC and IC', '7.1 What are obligations?'] dropped=['10.4 Value lists', '1.3 What BGI says CMS offers'] chars=5411 (budget=5500)
+[8a8953] +  422ms | prompt_builder     | ~2007 tokens, ctx=6144
+[8a8953] +384181ms | llm                | done 1480 chars
+[8a8953] +583393ms | judge_llm          | pass score=5 
+[8a8953] +583395ms | op_guardrails      | blocked=False flags=[]
+[8a8953] +583395ms | answer             | mode=ollama:llama3.1:8b chars=1480
+[8a8953] +583395ms | citations          | 2 sources
+[8a8953] +583396ms | cache_save         | stored
+----------------------------------------------------------------------
+[8a8953] OUTPUT : **SME vs LCC**  - SME: small and medium enterprise. JSRS classes companies as SME - Micro, SME - Small, SME - Medium or SME - Non SMEDA Certified. Oth
+[8a8953] MODE=ollama:llama3.1:8b (583404ms)  TOTAL=583405ms
+======================================================================
+ii.) =>
+======================================================================
+[f19167] INPUT  : thanks
+----------------------------------------------------------------------
+[f19167] +    1ms | spell_correction   | ok (general)
+[f19167] +    2ms | decompose          | 1 part(s)
+[f19167] +    2ms | hyde               | off
+[f19167] +    3ms | ip_guardrails      | ok flags=[]
+[f19167] +    3ms | intent_detection   | general_convo -> instant reply
+[f19167] +    4ms | answer             | mode=general chars=56
+----------------------------------------------------------------------
+[f19167] OUTPUT : You're welcome! Let me know if you need anything else. 😊
+[f19167] MODE=general (20ms)  TOTAL=21ms
+======================================================================
+
+6. File Uses:
+
+* .env	            -   Ella settings-um inga irukku (model, limits, guardrails)
+* config.py	         -  .env-ah padichu code-ku settings kudukkum
+* app.py	            -  Main app. Chatbot-ah start pannum, user kelvi vaangum (API / UI)
+* pipeline.py	      -  Main flow. Kelvi → search → answer varaikum ella steps-ah order-la odum
+* rag.py	            - 	RAG logic: docs-la search panni, AI-ku kuduthu answer vaangum
+* README.md	         -  Project pathi explanation
+* requirements.txt   -	Install panna vendiya Python packages list
+* working flow.txt   -	Bot eppadi velai seiyudhu nu notes
+* ingest.py          -	Docs folder-ah padichu index pannum (first time / docs update-ku)
+* chunker.py         -	Docs-ah chinna thundu-a vetti vekkum (CHUNK_SIZE)
+* embedder.py        -	Thundugala numbers-ah (vectors) maathum, meaning vachu search panna
+* vector_store.py	   -  ChromaDB-la vectors save panni search pannum
+* spell_correct.py	-  Kelvila spelling mistake irundha sari pannum
+* decompose_hyde.py	-  Perusa kelviya chinna kelvi-a pirikkum, HyDE-um inga
+* rag_decompose_hyd.py	-  RAG + decompose + HyDE onna serthu flow-ah odum version
+* topic_expand.py	   -  Related topics-um serthu search pannum
+* topic_utils.py     -	Topic related helper functions
+* general_convo.py   -	"Hi", "Thanks" maari general pesuradhuku handle pannum (docs search illaama)
+* reranker.py	      -  Kedacha thundugala best order-la arrange pannum
+* compressor.py      -	Context-ah chinnadha aakkum (important part mattum)
+* judge.py	         -  Answer sariyaa-nu check pannum (hallucination check)
+* guardrails.py      -	Common guardrail functions
+* ip_guardrails.py   -	Input Protection: user kelvi-ah check pannum (PII mask, length, injection)
+* op_guardrails.py	-   Output Protection: answer-ah check pannum (card, Aadhaar, PAN mask)
+* db.py	            -  SQLite database handle pannum
+* kb_chatbot.db      -	SQLite database file (chat history, cache data)
+* cache.py	         -  Ore maari kelvi thirumba vandha pazhaya answer-ah kudukkum (speed-ku)
+* redis_memory.py    -	Chat memory (munnadi pesunadhu) Redis-la vechukkum
+* pipeline_tracer.py - Pipeline-la ovvoru step-um enna nadandhuchu nu log pannum (debug-ku)
+-------------------------------------------------------------------------
+
